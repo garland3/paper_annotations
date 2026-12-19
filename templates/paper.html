@@ -29,14 +29,18 @@
                 {{ content | safe }}
             </div>
         </div>
+        <div class="annotations-panel" id="annotationsPanel">
+            <h2>Annotations</h2>
+            <div id="visibleAnnotations"></div>
+        </div>
     </div>
 
     <div id="annotationForm" class="annotation-form">
         <textarea id="annotationText" rows="4" cols="50"></textarea>
         <div class="annotation-form-buttons">
-            <button id="saveAnnotationBtn" class="btn btn-primary">Save (Ctrl+Enter)</button>
-            <button id="askAIBtn" class="btn btn-secondary">Ask AI</button>
-            <button id="cancelAnnotationBtn" class="btn btn-secondary">Cancel</button>
+            <button id="saveAnnotationBtn" class="btn btn-primary" aria-label="Save Annotation">Save (Ctrl+Enter)</button>
+            <button id="askAIBtn" class="btn btn-secondary" aria-label="Ask AI">Ask AI</button>
+            <button id="cancelAnnotationBtn" class="btn btn-secondary" aria-label="Cancel Annotation">Cancel</button>
         </div>
     </div>
 

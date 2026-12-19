@@ -1,3 +1,4 @@
+// paper.js
 import { validateApiKey, sendQuestion, generateEmbeddings } from './api.js';
 
 let currentSelection = null;
@@ -9,44 +10,25 @@ let paperContent;
 let annotationForm;
 let annotationText;
 
-document.addEventListener('DOMContentLoaded', function() {
+// Ensure `paperName` is accessible within this module
+const paperName = window.paperName || 'default_paper';
+
+document.addEventListener('DOMContentLoaded', () => {
+    // Initialize DOM elements
     paperContent = document.getElementById('paperContent');
     annotationForm = document.getElementById('annotationForm');
     annotationText = document.getElementById('annotationText');
 
     loadConfig();
-    
-    // Load annotations from server
-    fetch(`/annotations/${paperName}`)
-        .then(response => response.json())
-        .then(data => {
-            annotations = data;
-            // Delay loading annotations to ensure page is fully rendered
-            setTimeout(loadAnnotations, 500);
-        })
-        .catch(error => console.error("Error loading annotations from server:", error));
+    loadAnnotationsFromServer();
 
     // Set up event listeners
-    paperContent.addEventListener('mouseup', showAnnotationForm);
-    document.getElementById('clearAnnotations').addEventListener('click', clearAnnotations);
-    document.getElementById('saveAnnotationBtn').addEventListener('click', function() {
-        if (this.dataset.action === 'update') {
-            updateAnnotation(parseInt(this.dataset.id));
-        } else {
-            saveAnnotation();
-        }
-    });
-    document.getElementById('askAIBtn').addEventListener('click', window.askAI);
-    document.getElementById('cancelAnnotationBtn').addEventListener('click', cancelAnnotation);
-    document.getElementById('saveConfig').addEventListener('click', saveConfig);
-    document.getElementById('downloadAnnotations').addEventListener('click', downloadAnnotations);
-    document.getElementById('loadAnnotationsButton').addEventListener('click', function() {
-        document.getElementById('loadAnnotations').click();
-    });
-    document.getElementById('loadAnnotations').addEventListener('change', loadAnnotationsFromFile);
+    setupEventListeners();
 });
 
-// Load configuration from localStorage
+/**
+ * Loads configuration settings from localStorage.
+ */
 function loadConfig() {
     apiKey = localStorage.getItem('apiKey') || '';
     apiUrl = localStorage.getItem('apiUrl') || 'https://api.openai.com/v1';
@@ -56,17 +38,68 @@ function loadConfig() {
     document.getElementById('modelName').value = modelName;
 }
 
-// Save configuration to localStorage
+/**
+ * Saves configuration settings to localStorage.
+ */
 function saveConfig() {
-    apiKey = document.getElementById('apiKey').value;
-    apiUrl = document.getElementById('apiUrl').value;
-    modelName = document.getElementById('modelName').value;
+    apiKey = document.getElementById('apiKey').value.trim();
+    apiUrl = document.getElementById('apiUrl').value.trim();
+    modelName = document.getElementById('modelName').value.trim();
     localStorage.setItem('apiKey', apiKey);
     localStorage.setItem('apiUrl', apiUrl);
     localStorage.setItem('modelName', modelName);
     alert('Configuration saved!');
 }
 
+/**
+ * Fetches annotations from the server and loads them.
+ */
+function loadAnnotationsFromServer() {
+    fetch(`/annotations/${encodeURIComponent(paperName)}`)
+        .then(response => response.json())
+        .then(data => {
+            annotations = data;
+            // Delay to ensure the page is fully rendered
+            setTimeout(loadAnnotations, 500);
+        })
+        .catch(error => console.error("Error loading annotations from server:", error));
+}
+
+/**
+ * Sets up all necessary event listeners.
+ */
+function setupEventListeners() {
+    // Selection events
+    paperContent.addEventListener('mouseup', showAnnotationForm);
+
+    // Button events
+    document.getElementById('clearAnnotations').addEventListener('click', clearAnnotations);
+    document.getElementById('saveAnnotationBtn').addEventListener('click', handleSaveAnnotation);
+    document.getElementById('askAIBtn').addEventListener('click', window.askAI);
+    document.getElementById('cancelAnnotationBtn').addEventListener('click', cancelAnnotation);
+    document.getElementById('saveConfig').addEventListener('click', saveConfig);
+    document.getElementById('downloadAnnotations').addEventListener('click', downloadAnnotations);
+    document.getElementById('loadAnnotationsButton').addEventListener('click', () => {
+        document.getElementById('loadAnnotations').click();
+    });
+    document.getElementById('loadAnnotations').addEventListener('change', loadAnnotationsFromFile);
+}
+
+/**
+ * Handles the save annotation button click, determining whether to save or update.
+ */
+function handleSaveAnnotation() {
+    const saveButton = this;
+    if (saveButton.dataset.action === 'update') {
+        updateAnnotation(parseInt(saveButton.dataset.id, 10));
+    } else {
+        saveAnnotation();
+    }
+}
+
+/**
+ * Loads annotations from localStorage and applies them to the document.
+ */
 function loadAnnotations() {
     console.log("Loading annotations");
     const savedAnnotations = localStorage.getItem(`annotations_${paperName}`);
@@ -74,26 +107,31 @@ function loadAnnotations() {
         annotations = JSON.parse(savedAnnotations);
         console.log("Loaded annotations from localStorage:", annotations);
     }
-    
+
     // Sort annotations by start position
     annotations.sort((a, b) => a.start - b.start);
-    
+
     // Clear existing annotations
     clearExistingAnnotations();
-    
+
     // Apply annotations
     annotations.forEach(annotation => {
         try {
             highlightText(annotation);
-            displayAnnotation(annotation);
         } catch (error) {
-            console.error("Error loading annotation:", error);
+            console.error(`Error loading annotation ${annotation.id}:`, error);
+            // Remove faulty annotation to prevent recurring errors
+            annotations = annotations.filter(a => a.id !== annotation.id);
+            localStorage.setItem(`annotations_${paperName}`, JSON.stringify(annotations));
         }
     });
 }
 
+/**
+ * Saves the current annotations array to the server.
+ */
 function saveAnnotationsToServer() {
-    fetch(`/annotations/${paperName}`, {
+    fetch(`/annotations/${encodeURIComponent(paperName)}`, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
@@ -102,63 +140,78 @@ function saveAnnotationsToServer() {
         body: JSON.stringify(annotations),
     })
     .then(response => response.json())
-    .then(data => console.log('Success:', data))
-    .catch((error) => console.error('Error:', error));
+    .then(data => console.log('Annotations saved to server:', data))
+    .catch(error => console.error('Error saving annotations to server:', error));
 }
 
-function showAnnotationForm() {
+/**
+ * Displays the annotation form near the selected text.
+ * @param {MouseEvent} event - The mouse event triggering the selection.
+ */
+function showAnnotationForm(event) {
     const selection = window.getSelection();
-    if (selection.toString().length > 0) {
-        const range = selection.getRangeAt(0);
-        const preSelectionRange = range.cloneRange();
-        preSelectionRange.selectNodeContents(paperContent);
-        preSelectionRange.setEnd(range.startContainer, range.startOffset);
-        const start = preSelectionRange.toString().length;
-
-        currentSelection = {
-            text: selection.toString(),
-            start: start,
-            end: start + selection.toString().length,
-            range: range.cloneRange() // Store the range for later use
-        };
-        
-        // Highlight the selected text temporarily
-        highlightRange(range, 'temp-highlight');
-        
-        // Show the annotation form
-        annotationForm.style.display = 'block';
-        
-        // Move the cursor to the text box
-        annotationText.focus();
-
-        // Add event listener for Ctrl+Enter
-        annotationText.addEventListener('keydown', handleCtrlEnter);
+    if (selection.isCollapsed || selection.toString().length === 0) {
+        return;
     }
+
+    const range = selection.getRangeAt(0);
+    const rect = range.getBoundingClientRect();
+
+    currentSelection = {
+        text: selection.toString(),
+        start: getCharacterOffsetWithin(range.startContainer, range.startOffset),
+        end: getCharacterOffsetWithin(range.endContainer, range.endOffset),
+        range: range.cloneRange()
+    };
+
+    // Display the annotation form near the selection
+    annotationForm.style.display = 'block';
+    annotationForm.style.top = `${rect.bottom + window.scrollY + 5}px`;
+    annotationForm.style.left = `${rect.left + window.scrollX}px`;
+
+    // Adjust form position if it goes beyond the viewport
+    const formRect = annotationForm.getBoundingClientRect();
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+
+    if (formRect.right > viewportWidth) {
+        annotationForm.style.left = `${viewportWidth - formRect.width - 20}px`;
+    }
+
+    if (formRect.bottom > viewportHeight) {
+        annotationForm.style.top = `${rect.top + window.scrollY - formRect.height - 10}px`;
+    }
+
+    // Focus on the textarea
+    annotationText.focus();
+
+    // Add event listener for Ctrl+Enter
+    annotationText.addEventListener('keydown', handleCtrlEnter);
 }
 
+/**
+ * Handles the Ctrl+Enter keypress to save annotations.
+ * @param {KeyboardEvent} event - The keyboard event.
+ */
 function handleCtrlEnter(event) {
     if (event.ctrlKey && event.key === 'Enter') {
         event.preventDefault();
-        const saveButton = document.querySelector('#annotationForm .btn-primary');
-        saveButton.click(); // This will trigger the click event on the save button
+        saveAnnotation();
     }
 }
 
-function highlightRange(range, className) {
-    const tempSpan = document.createElement('span');
-    tempSpan.className = className;
-    try {
-        range.surroundContents(tempSpan);
-    } catch (e) {
-        console.error("Failed to surround contents, falling back to insertNode", e);
-        tempSpan.appendChild(range.extractContents());
-        range.insertNode(tempSpan);
-    }
-}
-
+/**
+ * Saves a new annotation based on the current selection and input.
+ */
 function saveAnnotation() {
-    const annotationTextValue = annotationText.value;
+    const annotationTextValue = annotationText.value.trim();
     if (annotationTextValue && currentSelection) {
+        // Check for overlapping annotations
+        if (annotations.some(a => !(currentSelection.end <= a.start || currentSelection.start >= a.end))) {
+            alert('Selected text overlaps with an existing annotation.');
+            return;
+        }
+
         const annotation = {
             id: Date.now(),
             text: currentSelection.text,
@@ -166,66 +219,302 @@ function saveAnnotation() {
             start: currentSelection.start,
             end: currentSelection.end
         };
-        
-        // Sort annotations by start position before inserting
-        const insertIndex = annotations.findIndex(a => a.start > annotation.start);
-        if (insertIndex === -1) {
-            annotations.push(annotation);
-        } else {
-            annotations.splice(insertIndex, 0, annotation);
-        }
-        
+
+        annotations.push(annotation);
+        annotations.sort((a, b) => a.start - b.start);
         localStorage.setItem(`annotations_${paperName}`, JSON.stringify(annotations));
-        
-        // Remove temporary highlight and add permanent one
-        const tempHighlight = paperContent.querySelector('.temp-highlight');
-        if (tempHighlight) {
-            const parent = tempHighlight.parentNode;
-            const permanentHighlight = document.createElement('span');
-            permanentHighlight.className = 'highlight';
-            permanentHighlight.id = `highlight-${annotation.id}`;
-            permanentHighlight.innerHTML = tempHighlight.innerHTML;
-            parent.replaceChild(permanentHighlight, tempHighlight);
-        }
-        
-        displayAnnotation(annotation);
+
+        // Highlight the text and add to annotations panel
+        highlightText(annotation);
+
         cancelAnnotation();
+        saveAnnotationsToServer();
+    } else {
+        alert('Please enter a note for the annotation.');
+    }
+}
+
+/**
+ * Highlights the text corresponding to an annotation.
+ * @param {Object} annotation - The annotation object.
+ */
+function highlightText(annotation) {
+    const range = new Range();
+    const startNodeInfo = findTextNode(paperContent, annotation.start);
+    const endNodeInfo = findTextNode(paperContent, annotation.end);
+
+    if (startNodeInfo && endNodeInfo) {
+        try {
+            range.setStart(startNodeInfo.node, startNodeInfo.offset);
+            range.setEnd(endNodeInfo.node, endNodeInfo.offset);
+
+            // Ensure commonAncestorContainer is an Element
+            let ancestor = range.commonAncestorContainer;
+            if (ancestor.nodeType !== Node.ELEMENT_NODE) {
+                ancestor = ancestor.parentElement;
+            }
+
+            // Check for existing highlights to prevent overlaps
+            if (ancestor && ancestor.querySelector('.highlight')) {
+                throw new Error('Overlapping annotations are not allowed.');
+            }
+
+            // Create highlight span
+            const highlightSpan = document.createElement('span');
+            highlightSpan.className = 'highlight';
+            highlightSpan.id = `highlight-${annotation.id}`;
+            highlightSpan.textContent = range.toString(); // Preserve the text
+
+            // Insert the highlight
+            range.deleteContents();
+            range.insertNode(highlightSpan);
+
+            // Create a structured annotation in the annotations panel
+            const visibleAnnotations = document.getElementById('visibleAnnotations');
+            const annotationSection = document.createElement('section');
+            annotationSection.className = 'annotation-section';
+            annotationSection.id = `annotation-section-${annotation.id}`;
+            annotationSection.innerHTML = `
+                <h3>Note</h3>
+                <textarea id="note-content-${annotation.id}" rows="4">${escapeHTML(annotation.note)}</textarea>
+                <div class="annotation-buttons">
+                    <button onclick="window.updateAnnotation(${annotation.id})" class="btn btn-primary">Update</button>
+                    <button onclick="window.deleteAnnotation(${annotation.id})" class="btn btn-danger">Delete</button>
+                    <button onclick="window.scrollToHighlight(${annotation.id})" class="btn btn-secondary">Go to Highlight</button>
+                </div>
+            `;
+            visibleAnnotations.appendChild(annotationSection);
+        } catch (error) {
+            console.error(`Error highlighting annotation ${annotation.id}:`, error);
+            // Remove faulty annotation to prevent recurring errors
+            annotations = annotations.filter(a => a.id !== annotation.id);
+            localStorage.setItem(`annotations_${paperName}`, JSON.stringify(annotations));
+        }
+    } else {
+        console.warn(`Invalid annotation positions for annotation ${annotation.id}`);
+        // Remove the faulty annotation from storage
+        annotations = annotations.filter(a => a.id !== annotation.id);
+        localStorage.setItem(`annotations_${paperName}`, JSON.stringify(annotations));
+    }
+}
+
+/**
+ * Scrolls to the highlighted text corresponding to an annotation.
+ * @param {number} id - The annotation ID.
+ */
+function scrollToHighlight(id) {
+    const highlightElement = document.getElementById(`highlight-${id}`);
+    if (highlightElement) {
+        highlightElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        // Add temporary highlight effect
+        highlightElement.classList.add('active-highlight');
+        setTimeout(() => {
+            highlightElement.classList.remove('active-highlight');
+        }, 2000);
+    }
+}
+
+/**
+ * Updates an existing annotation's note.
+ * @param {number} id - The annotation ID.
+ */
+function updateAnnotation(id) {
+    const noteContent = document.getElementById(`note-content-${id}`);
+    const newNote = noteContent.value.trim();
+    if (newNote) {
+        const annotation = annotations.find(a => a.id === id);
+        if (annotation) {
+            annotation.note = newNote;
+            localStorage.setItem(`annotations_${paperName}`, JSON.stringify(annotations));
+            saveAnnotationsToServer();
+            alert('Annotation updated!');
+        }
+    } else {
+        alert('Annotation note cannot be empty.');
+    }
+}
+
+/**
+ * Deletes an annotation and removes its highlight and panel entry.
+ * @param {number} id - The annotation ID.
+ */
+function deleteAnnotation(id) {
+    if (confirm('Are you sure you want to delete this annotation?')) {
+        annotations = annotations.filter(a => a.id !== id);
+        localStorage.setItem(`annotations_${paperName}`, JSON.stringify(annotations));
+
+        // Remove highlight from main content
+        const highlightElement = document.getElementById(`highlight-${id}`);
+        if (highlightElement) {
+            const parent = highlightElement.parentNode;
+            parent.replaceChild(document.createTextNode(highlightElement.textContent), highlightElement);
+        }
+
+        // Remove annotation section from annotations panel
+        const annotationSection = document.getElementById(`annotation-section-${id}`);
+        if (annotationSection) {
+            annotationSection.remove();
+        }
+
         saveAnnotationsToServer();
     }
 }
 
+/**
+ * Finds the text node and offset corresponding to a character position.
+ * @param {Node} node - The root node to search within.
+ * @param {number} targetOffset - The character offset.
+ * @returns {Object|null} - An object containing the node and offset, or null if not found.
+ */
+function findTextNode(node, targetOffset) {
+    if (node.nodeType === Node.TEXT_NODE) {
+        if (targetOffset <= node.length) {
+            return { node: node, offset: targetOffset };
+        } else {
+            return { node: node, offset: node.length };
+        }
+    }
+
+    let currentOffset = 0;
+    for (let child of node.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) {
+            if (currentOffset + child.length >= targetOffset) {
+                return { node: child, offset: targetOffset - currentOffset };
+            }
+            currentOffset += child.length;
+        } else {
+            const result = findTextNode(child, targetOffset - currentOffset);
+            if (result) {
+                return result;
+            }
+            currentOffset += child.textContent.length;
+        }
+    }
+
+    return null;
+}
+
+/**
+ * Clears all annotations from localStorage and the DOM.
+ */
+function clearAnnotations() {
+    if (!confirm('Are you sure you want to clear all annotations?')) {
+        return;
+    }
+
+    // Clear annotations from localStorage
+    localStorage.removeItem(`annotations_${paperName}`);
+
+    // Clear annotations array
+    annotations = [];
+
+    // Remove all highlight spans from the paper content
+    const highlights = paperContent.querySelectorAll('.highlight');
+    highlights.forEach(highlight => {
+        const parent = highlight.parentNode;
+        parent.replaceChild(document.createTextNode(highlight.textContent), highlight);
+    });
+
+    // Clear the annotations panel
+    const annotationSections = document.querySelectorAll('.annotation-section');
+    annotationSections.forEach(section => section.remove());
+
+    saveAnnotationsToServer();
+}
+
+/**
+ * Downloads the current annotations as a JSON file.
+ */
+function downloadAnnotations() {
+    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(annotations));
+    const downloadAnchorNode = document.createElement('a');
+    downloadAnchorNode.setAttribute("href", dataStr);
+    downloadAnchorNode.setAttribute("download", `${paperName}_annotations.json`);
+    document.body.appendChild(downloadAnchorNode);
+    downloadAnchorNode.click();
+    downloadAnchorNode.remove();
+}
+
+/**
+ * Loads annotations from a JSON file.
+ * @param {Event} event - The file input change event.
+ */
+function loadAnnotationsFromFile(event) {
+    const file = event.target.files[0];
+    if (file) {
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            const content = e.target.result;
+            try {
+                const loadedAnnotations = JSON.parse(content);
+                if (Array.isArray(loadedAnnotations)) {
+                    annotations = loadedAnnotations;
+                    localStorage.setItem(`annotations_${paperName}`, JSON.stringify(annotations));
+                    clearExistingAnnotations();
+                    loadAnnotations();
+                    saveAnnotationsToServer();
+                } else {
+                    throw new Error('Invalid annotations format');
+                }
+            } catch (error) {
+                console.error("Error parsing JSON:", error);
+                alert('Failed to load annotations. Please ensure the file is valid.');
+            }
+        };
+        reader.readAsText(file);
+    }
+}
+
+/**
+ * Clears existing annotations from the DOM and annotations panel.
+ */
+function clearExistingAnnotations() {
+    // Remove all highlight spans
+    const highlights = paperContent.querySelectorAll('.highlight');
+    highlights.forEach(highlight => {
+        const parent = highlight.parentNode;
+        parent.replaceChild(document.createTextNode(highlight.textContent), highlight);
+    });
+
+    // Remove all annotation sections
+    const annotationSections = document.querySelectorAll('.annotation-section');
+    annotationSections.forEach(section => section.remove());
+}
+
+/**
+ * Cancels the annotation process and hides the form.
+ */
 function cancelAnnotation() {
     annotationForm.style.display = 'none';
     annotationText.value = '';
-    
-    // Remove temporary highlight if cancelling
-    const tempHighlight = paperContent.querySelector('.temp-highlight');
-    if (tempHighlight) {
-        const parent = tempHighlight.parentNode;
-        while (tempHighlight.firstChild) {
-            parent.insertBefore(tempHighlight.firstChild, tempHighlight);
-        }
-        parent.removeChild(tempHighlight);
-    }
-    
+
+    // Remove temporary highlight if any (not implemented in this code)
+    // const tempHighlight = paperContent.querySelector('.temp-highlight');
+    // if (tempHighlight) {
+    //     const parent = tempHighlight.parentNode;
+    //     parent.replaceChild(document.createTextNode(tempHighlight.textContent), tempHighlight);
+    // }
+
     // Remove the Ctrl+Enter event listener
     annotationText.removeEventListener('keydown', handleCtrlEnter);
-    
+
     // Reset the save button's data attributes
     const saveButton = document.querySelector('#annotationForm .btn-primary');
     saveButton.dataset.action = 'save';
     delete saveButton.dataset.id;
-    
+
     currentSelection = null;
 }
 
-// Modify the askAI function to be globally accessible
+/**
+ * Handles the AI question prompt and saves the AI's response as an annotation.
+ */
 window.askAI = async function() {
     if (!apiKey || !apiUrl || !modelName) {
         alert('Please set the API configuration first.');
         return;
     }
-    
+
     if (!currentSelection) {
         alert('Please select some text first.');
         return;
@@ -246,218 +535,61 @@ window.askAI = async function() {
         const context = fullContent.substring(contextStart, contextEnd);
 
         // Formulate the prompt
-        const prompt = `<context>${context}</context>
+        const promptText = `<context>${context}</context>
 <instructions>The user highlighted "${currentSelection.text}" and asked "${question}".
-Please answer the user's question</instructions>`;
+Please answer the user's question.</instructions>`;
 
-        const response = await sendQuestion(apiKey, prompt, "");
-        
-        // Use the AI response as the annotation
-        annotationText.value = response.answer;
-        
-        // Save the annotation
-        saveAnnotation();
+        const response = await sendQuestion(apiKey, promptText, modelName);
+
+        if (response && response.choices && response.choices.length > 0) {
+            const answer = response.choices[0].text.trim();
+            annotationText.value = answer;
+
+            // Save the annotation
+            saveAnnotation();
+        } else {
+            alert('No answer received from AI.');
+        }
     } catch (error) {
         console.error('Error asking AI:', error);
         alert('An error occurred while asking the AI. Please try again.');
     }
 };
 
-// Make other necessary functions globally accessible
+/**
+ * Makes certain functions globally accessible for inline event handlers.
+ */
 window.saveAnnotation = saveAnnotation;
 window.cancelAnnotation = cancelAnnotation;
-window.editAnnotation = editAnnotation;
+window.updateAnnotation = updateAnnotation;
 window.deleteAnnotation = deleteAnnotation;
+window.scrollToHighlight = scrollToHighlight;
 
-function highlightText(annotation) {
-    const range = new Range();
-    const startNode = findTextNode(paperContent, annotation.start);
-    const endNode = findTextNode(paperContent, annotation.end);
-    
-    if (startNode && endNode) {
-        range.setStart(startNode.node, startNode.offset);
-        range.setEnd(endNode.node, endNode.offset);
-        
-        const highlightSpan = document.createElement('span');
-        highlightSpan.className = 'highlight';
-        highlightSpan.id = `highlight-${annotation.id}`;
-        
-        range.surroundContents(highlightSpan);
-    }
-}
-
-function findTextNode(node, targetOffset) {
-    if (node.nodeType === Node.TEXT_NODE) {
-        if (targetOffset <= node.length) {
-            return { node: node, offset: targetOffset };
-        } else {
-            return { node: node, offset: node.length };
+/**
+ * Utility function to get the character offset within a node.
+ * @param {Node} node - The node to calculate the offset within.
+ * @param {number} offset - The offset within the node.
+ * @returns {number} - The total character offset.
+ */
+function getCharacterOffsetWithin(node, offset) {
+    let chars = 0;
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, null, false);
+    while(walker.nextNode()) {
+        if(walker.currentNode === node) {
+            return chars + offset;
         }
+        chars += walker.currentNode.length;
     }
-    
-    let currentOffset = 0;
-    for (let child of node.childNodes) {
-        if (child.nodeType === Node.TEXT_NODE) {
-            if (currentOffset + child.length >= targetOffset) {
-                return { node: child, offset: targetOffset - currentOffset };
-            }
-            currentOffset += child.length;
-        } else {
-            const result = findTextNode(child, targetOffset - currentOffset);
-            if (result) {
-                return result;
-            }
-            currentOffset += child.textContent.length;
-        }
-    }
-    
-    return null;
+    return chars;
 }
 
-function displayAnnotation(annotation) {
-    const highlightElement = document.getElementById(`highlight-${annotation.id}`);
-    if (highlightElement) {
-        const annotationBubble = document.createElement('div');
-        annotationBubble.className = 'annotation-bubble';
-        annotationBubble.id = `annotation-${annotation.id}`;
-        annotationBubble.innerHTML = `
-            <p><strong>Note:</strong> ${annotation.note}</p>
-            <div class="annotation-buttons">
-                <button onclick="editAnnotation(${annotation.id})" class="btn btn-secondary">Edit</button>
-                <button onclick="deleteAnnotation(${annotation.id})" class="btn btn-danger">Delete</button>
-            </div>
-        `;
-        highlightElement.insertAdjacentElement('afterend', annotationBubble);
-    }
-}
-
-function deleteAnnotation(id) {
-    annotations = annotations.filter(a => a.id !== id);
-    localStorage.setItem(`annotations_${paperName}`, JSON.stringify(annotations));
-    const highlightElement = document.getElementById(`highlight-${id}`);
-    const annotationElement = document.getElementById(`annotation-${id}`);
-    if (highlightElement) {
-        const parent = highlightElement.parentNode;
-        while (highlightElement.firstChild) {
-            parent.insertBefore(highlightElement.firstChild, highlightElement);
-        }
-        parent.removeChild(highlightElement);
-    }
-    if (annotationElement) {
-        annotationElement.remove();
-    }
-    saveAnnotationsToServer();
-}
-
-function clearAnnotations() {
-    // Clear annotations from localStorage
-    localStorage.removeItem(`annotations_${paperName}`);
-    
-    // Clear annotations array
-    annotations = [];
-    
-    // Remove all highlight spans from the paper content
-    const highlights = paperContent.querySelectorAll('.highlight');
-    highlights.forEach(highlight => {
-        const parent = highlight.parentNode;
-        while (highlight.firstChild) {
-            parent.insertBefore(highlight.firstChild, highlight);
-        }
-        parent.removeChild(highlight);
-    });
-    
-    // Clear the annotations panel
-    const annotationBubbles = paperContent.querySelectorAll('.annotation-bubble');
-    annotationBubbles.forEach(bubble => bubble.remove());
-    
-    saveAnnotationsToServer();
-}
-
-// Download annotations
-document.getElementById('downloadAnnotations').addEventListener('click', function() {
-    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(annotations));
-    const downloadAnchorNode = document.createElement('a');
-    downloadAnchorNode.setAttribute("href", dataStr);
-    downloadAnchorNode.setAttribute("download", paperName + "_annotations.json");
-    document.body.appendChild(downloadAnchorNode);
-    downloadAnchorNode.click();
-    downloadAnchorNode.remove();
-});
-
-// Load annotations
-document.getElementById('loadAnnotationsButton').addEventListener('click', function() {
-    document.getElementById('loadAnnotations').click();
-});
-
-document.getElementById('loadAnnotations').addEventListener('change', function(event) {
-    const file = event.target.files[0];
-    if (file) {
-        const reader = new FileReader();
-        reader.onload = function(e) {
-            const content = e.target.result;
-            try {
-                annotations = JSON.parse(content);
-                clearExistingAnnotations();
-                loadAnnotations();
-                saveAnnotationsToServer();
-            } catch (error) {
-                console.error("Error parsing JSON:", error);
-            }
-        };
-        reader.readAsText(file);
-    }
-});
-
-function clearExistingAnnotations() {
-    const highlights = paperContent.querySelectorAll('.highlight');
-    highlights.forEach(highlight => {
-        const parent = highlight.parentNode;
-        while (highlight.firstChild) {
-            parent.insertBefore(highlight.firstChild, highlight);
-        }
-        parent.removeChild(highlight);
-    });
-    const annotationBubbles = paperContent.querySelectorAll('.annotation-bubble');
-    annotationBubbles.forEach(bubble => bubble.remove());
-    document.getElementById('clearAnnotations').addEventListener('click', clearAnnotations);
-}
-
-function editAnnotation(id) {
-    const annotation = annotations.find(a => a.id === id);
-    if (annotation) {
-        currentSelection = {
-            text: annotation.text,
-            start: annotation.start,
-            end: annotation.end
-        };
-        annotationText.value = annotation.note;
-        annotationForm.style.display = 'block';
-        annotationText.focus();
-        annotationText.addEventListener('keydown', handleCtrlEnter);
-        
-        // Set data attributes for the save button
-        const saveButton = document.querySelector('#annotationForm .btn-primary');
-        saveButton.dataset.action = 'update';
-        saveButton.dataset.id = id;
-    }
-}
-
-function updateAnnotation(id) {
-    const annotationTextValue = annotationText.value;
-    if (annotationTextValue && currentSelection) {
-        const index = annotations.findIndex(a => a.id === id);
-        if (index !== -1) {
-            annotations[index].note = annotationTextValue;
-            localStorage.setItem(`annotations_${paperName}`, JSON.stringify(annotations));
-            saveAnnotationsToServer();
-            
-            // Update the displayed annotation
-            const annotationElement = document.getElementById(`annotation-${id}`);
-            if (annotationElement) {
-                annotationElement.querySelector('p').innerHTML = `<strong>Note:</strong> ${annotationTextValue}`;
-            }
-            
-            cancelAnnotation();
-        }
-    }
+/**
+ * Escapes HTML characters to prevent XSS attacks.
+ * @param {string} text - The text to escape.
+ * @returns {string} - The escaped text.
+ */
+function escapeHTML(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
 }
